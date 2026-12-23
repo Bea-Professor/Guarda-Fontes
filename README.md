@@ -1,15 +1,15 @@
 # Guarda-Fontes
 
-Repositório pessoal de tipografia e coleções de fontes para uso em projetos digitais, com catálogo sincronizado em tempo real e persistência na nuvem via Supabase.
+Repositório pessoal e gerenciador de tipografia para designers e desenvolvedores, com catálogo multi-fundições sempre atualizado, ativação/desativação nos softwares de design e coleções organizadas por tipo de projeto.
 
 ## Recursos
 
-- **Catálogo sempre atualizado**: conectado aos metadados públicos do Google Fonts (`1.960+` famílias), com filtros por categoria, fontes variáveis, busca por nome/designer e ordenação por popularidade, tendência, lançamentos e atualizações recentes.
-- **Testador tipográfico ao vivo**: personalize frases de teste, tamanho, peso, espaçamento entre letras, altura de linha, eixos variáveis e alternância entre fundo claro e escuro.
-- **Acervo pessoal na nuvem**: guarde fontes do catálogo ou cadastre fontes customizadas (Fontshare, fundições próprias ou URLs CSS), com favoritos, tags, anotações de uso e backup em JSON.
-- **Coleções por projeto & Combinador de Fontes**: agrupe tipografias por projeto, atribua papéis (`Títulos`, `Corpo`, `Destaque`, `Código`), teste combinações ao vivo e exporte o kit completo em CSS.
-- **Radar de Atualizações**: acompanhe novos lançamentos e detecte automaticamente quando fontes guardadas no seu acervo recebem novos pesos ou atualizações.
-- **Código pronto para projetos**: copie snippets para `CSS @import`, `HTML <link>`, `Next.js (next/font/google)` e `Tailwind CSS`.
+- **Ativação nos Softwares de Design (Estilo FontBase / Adobe Fonts)**: clique em **Ativar** em qualquer fonte para ligá-la no **Figma Desktop, Photoshop, Illustrator, InDesign, Affinity, Canva Desktop** e outros apps do sistema — e clique novamente para **Desativar** quando terminar o projeto.
+- **Sincronizador Desktop leve (`/api/bridge/script`)**: script Node.js sem dependências externas (`guarda-fontes-sync.mjs`) que sincroniza sua conta em tempo real e gerencia uma pasta isolada `Guarda-Fontes` nas fontes do macOS, Windows ou Linux.
+- **Catálogo Multi-Fundições (+2.400 famílias)**: reúne **Google Fonts**, **Fontshare (Indian Type Foundry — Satoshi, Clash Display, Cabinet Grotesk, Boska, Zodiak, Switzer...)** e **Fundições Indie (Fontsource)**, além de permitir cadastrar fontes customizadas.
+- **Curadoria por Tipo de Projeto**: roteiros prontos com prévia editorial ao vivo para *Cafeteria & Padaria Artesanal*, *Alta Gastronomia*, *Moda & Editorial*, *Tech & SaaS*, *Beleza & Skincare*, *Arquitetura*, *Saúde & Bem-Estar*, *Cultura Urbana*, *Educação* e *Jurídico/Finanças*, com 1 clique para salvar como coleção ou ativar o kit inteiro.
+- **Coleções, Combinador & Exportação**: agrupe fontes por cliente/projeto, defina papéis (`Títulos`, `Corpo`, `Destaque`, `Código`), teste combinações ao vivo, baixe arquivos `.ttf` ou copie snippets prontos (`CSS @import`, `HTML <link>`, `Next.js`, `Tailwind`).
+- **Radar de Atualizações**: acompanhe lançamentos recentes e receba alertas quando uma fonte do seu acervo receber atualizações no catálogo oficial.
 
 ## Configuração local
 
@@ -18,7 +18,7 @@ Repositório pessoal de tipografia e coleções de fontes para uso em projetos d
    npm install
    ```
 2. Copie `.env.example` para `.env.local` e preencha `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
-3. Inicie o servidor de desenvolvimento:
+3. Inicie o servidor:
    ```bash
    npm run dev
    ```

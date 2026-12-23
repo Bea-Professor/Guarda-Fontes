@@ -28,6 +28,8 @@ interface UpdatesViewProps {
   onApplyUpdate: (savedFont: SavedFont) => Promise<void>;
   onApplyAllUpdates: () => Promise<void>;
   onSaveCatalogFont: (font: CatalogFont) => Promise<void>;
+  onActivateCatalogFont: (font: CatalogFont) => Promise<void>;
+  onActivateSavedFont: (font: SavedFont) => Promise<void>;
   onInspectCatalogFont: (font: CatalogFont) => void;
   onInspectSavedFont: (font: SavedFont) => void;
 }
@@ -49,6 +51,8 @@ export function UpdatesView({
   onApplyUpdate,
   onApplyAllUpdates,
   onSaveCatalogFont,
+  onActivateCatalogFont,
+  onActivateSavedFont,
   onInspectCatalogFont,
   onInspectSavedFont,
 }: UpdatesViewProps) {
@@ -61,15 +65,18 @@ export function UpdatesView({
       <div className="gf-sync-banner">
         <div>
           <p className="gf-hero-eyebrow" style={{ marginBottom: 4 }}>
-            Radar Contínuo de Tipografia
+            Radar Contínuo Multi-Fundições
           </p>
           <h2 className="gf-section-title" style={{ marginBottom: 6 }}>
             Catálogo conectado e sempre atualizado
           </h2>
-          <p style={{ margin: 0, fontSize: 14, color: 'var(--ink-secondary)', maxWidth: 640 }}>
-            Monitoramos o catálogo oficial em tempo real ({stats?.totalFamilies.toLocaleString('pt-BR') ?? '—'}{' '}
-            famílias, atualização mais recente em {formatDatePtBr(stats?.latestModifiedDate)}) e
-            avisamos quando alguma fonte do seu acervo recebe novos pesos, glifos ou eixos variáveis.
+          <p style={{ margin: 0, fontSize: 14, color: 'var(--ink-secondary)', maxWidth: 660 }}>
+            Sincronizamos em tempo real{' '}
+            <strong>{stats?.totalFamilies.toLocaleString('pt-BR') ?? '—'} famílias</strong> (
+            {stats?.sourceCounts.google.toLocaleString('pt-BR') ?? 0} Google Fonts,{' '}
+            {stats?.sourceCounts.fontshare ?? 0} Fontshare e{' '}
+            {stats?.sourceCounts.fontsource ?? 0} Fundições Indie), com última modificação em{' '}
+            {formatDatePtBr(stats?.latestModifiedDate)}.
           </p>
           {lastLog && (
             <p
@@ -135,7 +142,7 @@ export function UpdatesView({
           <CheckCircle2 size={18} />
           <span>
             Todas as fontes do seu acervo estão na versão mais recente conhecida. Clique em{' '}
-            <strong>Verificar atualizações agora</strong> sempre que quiser rechecar o catálogo.
+            <strong>Verificar atualizações agora</strong> sempre que quiser rechecar as fundições.
           </span>
         </div>
       ) : (
@@ -146,6 +153,7 @@ export function UpdatesView({
               font={{
                 family: saved.family,
                 source: saved.source,
+                sourceId: saved.source_id,
                 category: saved.category,
                 designers: saved.designers,
                 weights: saved.weights,
@@ -155,6 +163,7 @@ export function UpdatesView({
                 dateAdded: saved.catalog_date_added,
                 savedId: saved.id,
                 isFavorite: saved.is_favorite,
+                isActive: saved.is_active,
                 hasUpdate: saved.has_update,
                 notes: saved.notes,
                 tags: saved.tags,
@@ -166,6 +175,7 @@ export function UpdatesView({
               isSaved
               collectionsForFont={collectionsBySavedId.get(saved.id) ?? []}
               onSaveToggle={() => onInspectSavedFont(saved)}
+              onActivateToggle={() => onActivateSavedFont(saved)}
               onInspect={() => onInspectSavedFont(saved)}
               onApplyUpdate={() => onApplyUpdate(saved)}
             />
@@ -181,7 +191,7 @@ export function UpdatesView({
             Recém-lançadas no catálogo
           </h3>
           <p style={{ margin: '4px 0 0', fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-            Novas famílias tipográficas publicadas recentemente — prontas para guardar.
+            Novas famílias tipográficas publicadas recentemente — prontas para guardar ou ativar.
           </p>
         </div>
       </div>
@@ -194,15 +204,18 @@ export function UpdatesView({
               key={font.family}
               font={{
                 family: font.family,
-                source: 'google',
+                source: font.source,
+                sourceId: font.sourceId,
                 category: font.category,
                 designers: font.designers,
                 weights: font.weights,
                 isVariable: font.isVariable,
+                stylesheetUrl: font.stylesheetUrl,
                 lastModified: font.lastModified,
                 dateAdded: font.dateAdded,
                 savedId: saved?.id,
                 isFavorite: saved?.is_favorite,
+                isActive: saved?.is_active,
                 hasUpdate: saved?.has_update,
                 notes: saved?.notes,
                 tags: saved?.tags,
@@ -214,6 +227,7 @@ export function UpdatesView({
               isSaved={Boolean(saved)}
               collectionsForFont={saved ? collectionsBySavedId.get(saved.id) ?? [] : []}
               onSaveToggle={() => onSaveCatalogFont(font)}
+              onActivateToggle={() => onActivateCatalogFont(font)}
               onInspect={() => onInspectCatalogFont(font)}
             />
           );
@@ -238,15 +252,18 @@ export function UpdatesView({
               key={font.family}
               font={{
                 family: font.family,
-                source: 'google',
+                source: font.source,
+                sourceId: font.sourceId,
                 category: font.category,
                 designers: font.designers,
                 weights: font.weights,
                 isVariable: font.isVariable,
+                stylesheetUrl: font.stylesheetUrl,
                 lastModified: font.lastModified,
                 dateAdded: font.dateAdded,
                 savedId: saved?.id,
                 isFavorite: saved?.is_favorite,
+                isActive: saved?.is_active,
                 hasUpdate: saved?.has_update,
                 notes: saved?.notes,
                 tags: saved?.tags,
@@ -258,6 +275,7 @@ export function UpdatesView({
               isSaved={Boolean(saved)}
               collectionsForFont={saved ? collectionsBySavedId.get(saved.id) ?? [] : []}
               onSaveToggle={() => onSaveCatalogFont(font)}
+              onActivateToggle={() => onActivateCatalogFont(font)}
               onInspect={() => onInspectCatalogFont(font)}
             />
           );

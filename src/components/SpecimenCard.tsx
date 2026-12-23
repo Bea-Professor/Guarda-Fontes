@@ -8,6 +8,7 @@ import {
   Code2,
   Copy,
   FolderPlus,
+  Power,
   RefreshCw,
   Star,
 } from 'lucide-react';
@@ -16,13 +17,15 @@ import {
   generateFontSnippets,
   getCategoryLabel,
   getFallbackStack,
+  getSourceLabel,
   loadFontStylesheet,
 } from '@/lib/font-utils';
-import type { FontCollection } from '@/types/fonts';
+import type { FontCollection, FontSource } from '@/types/fonts';
 
 export interface SpecimenCardFont {
   family: string;
-  source: 'google' | 'custom';
+  source: FontSource;
+  sourceId?: string;
   category: string;
   designers: string[];
   weights: string[];
@@ -32,6 +35,7 @@ export interface SpecimenCardFont {
   dateAdded?: string | null;
   savedId?: number;
   isFavorite?: boolean;
+  isActive?: boolean;
   hasUpdate?: boolean;
   notes?: string;
   tags?: string[];
@@ -46,6 +50,7 @@ interface SpecimenCardProps {
   isSaved: boolean;
   collectionsForFont: FontCollection[];
   onSaveToggle: () => void;
+  onActivateToggle: () => void;
   onInspect: () => void;
   onFavoriteToggle?: () => void;
   onApplyUpdate?: () => void;
@@ -61,6 +66,7 @@ export function SpecimenCard({
   isSaved,
   collectionsForFont,
   onSaveToggle,
+  onActivateToggle,
   onInspect,
   onFavoriteToggle,
   onApplyUpdate,
@@ -79,7 +85,8 @@ export function SpecimenCard({
         font.source,
         font.weights,
         font.stylesheetUrl,
-        true
+        true,
+        font.sourceId
       );
     };
 
@@ -100,7 +107,7 @@ export function SpecimenCard({
 
     observer.observe(el);
     return () => observer.disconnect();
-  }, [font.family, font.source, font.weights, font.stylesheetUrl]);
+  }, [font.family, font.source, font.sourceId, font.weights, font.stylesheetUrl]);
 
   const effectiveWeight = font.weights.includes(previewWeight)
     ? previewWeight
@@ -112,6 +119,7 @@ export function SpecimenCard({
     const { cssImport } = generateFontSnippets({
       family: font.family,
       source: font.source,
+      source_id: font.sourceId,
       category: font.category,
       weights: font.weights,
       stylesheet_url: font.stylesheetUrl,
@@ -134,27 +142,24 @@ export function SpecimenCard({
       ref={cardRef}
       className="gf-card"
       data-dark-preview={darkPreview ? 'true' : 'false'}
+      style={font.isActive && !darkPreview ? { borderColor: '#98cfb9' } : undefined}
     >
       <div className="gf-card-header">
         <div>
           <div className="gf-card-title-row">
             <h3 className="gf-card-name">{font.family}</h3>
-            {font.source === 'custom' && (
-              <span className="gf-badge gf-badge-accent">Custom</span>
+            {font.source !== 'google' && (
+              <span className="gf-badge gf-badge-accent">{getSourceLabel(font.source)}</span>
             )}
-            {font.hasUpdate && (
-              <span className="gf-badge gf-badge-warning">Atualização</span>
-            )}
-            {isRecent && !font.hasUpdate && (
+            {font.hasUpdate && <span className="gf-badge gf-badge-warning">Atualização</span>}
+            {isRecent && !font.hasUpdate && font.source === 'google' && (
               <span className="gf-badge gf-badge-success">Nova</span>
             )}
           </div>
           <p className="gf-card-designer">
             {font.designers.length > 0
               ? font.designers.slice(0, 2).join(', ')
-              : font.source === 'custom'
-                ? 'Fonte personalizada'
-                : 'Fundição independente'}
+              : getSourceLabel(font.source)}
           </p>
         </div>
 
@@ -228,9 +233,7 @@ export function SpecimenCard({
         <span className="gf-card-meta-text">
           {font.lastModified
             ? `Atualiz. ${formatDatePtBr(font.lastModified)}`
-            : font.source === 'custom'
-              ? 'Acervo próprio'
-              : 'Catálogo vivo'}
+            : getSourceLabel(font.source)}
         </span>
 
         <div className="gf-card-actions">
@@ -277,6 +280,22 @@ export function SpecimenCard({
             aria-label="Inspecionar fonte"
           >
             {isSaved ? <FolderPlus size={14} /> : <Code2 size={14} />}
+          </button>
+
+          <button
+            type="button"
+            className="gf-switch"
+            data-active={font.isActive ? 'true' : 'false'}
+            onClick={onActivateToggle}
+            disabled={saving}
+            title={
+              font.isActive
+                ? 'Ativa no seu software de design — clique para desligar'
+                : 'Ativar esta fonte no seu software de design'
+            }
+          >
+            <Power size={12} />
+            {font.isActive ? 'Ativa' : 'Ativar'}
           </button>
 
           <button

@@ -12,7 +12,7 @@ export async function GET(request: NextRequest) {
 
     const { fonts, stats } = await getLiveFontCatalog(forceRefresh);
 
-    // Batch lookup for vault sync (returns exact live metadata for specific saved families)
+    // Batch lookup for vault sync or niche kits
     const familiesParam = searchParams.get('families');
     if (familiesParam) {
       const requested = new Set(
@@ -28,7 +28,7 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // Updates radar mode: newest releases + most recently updated families
+    // Updates radar mode
     if (mode === 'updates') {
       const recentAdded = [...fonts]
         .filter((f) => Boolean(f.dateAdded) && !f.family.startsWith('Noto '))
@@ -47,15 +47,20 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // Standard catalog browse mode with filtering, sorting, and pagination
+    // Standard multi-foundry catalog browse mode
     const q = (searchParams.get('q') ?? '').trim().toLowerCase();
     const category = searchParams.get('category') ?? 'Todas';
+    const sourceFilter = searchParams.get('source') ?? 'all';
     const variableOnly = searchParams.get('variable') === '1';
     const sort = searchParams.get('sort') ?? 'popular';
     const page = Math.max(1, Number(searchParams.get('page') ?? '1') || 1);
     const limit = Math.min(60, Math.max(12, Number(searchParams.get('limit') ?? '24') || 24));
 
     let filtered: CatalogFont[] = fonts;
+
+    if (sourceFilter && sourceFilter !== 'all') {
+      filtered = filtered.filter((f) => f.source === sourceFilter);
+    }
 
     if (category && category !== 'Todas') {
       filtered = filtered.filter((f) => f.category === category);
@@ -70,7 +75,8 @@ export async function GET(request: NextRequest) {
         (f) =>
           f.family.toLowerCase().includes(q) ||
           f.designers.some((d) => d.toLowerCase().includes(q)) ||
-          f.category.toLowerCase().includes(q)
+          f.category.toLowerCase().includes(q) ||
+          f.source.toLowerCase().includes(q)
       );
     }
 

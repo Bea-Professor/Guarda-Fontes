@@ -6,9 +6,11 @@ import {
   BookmarkCheck,
   Check,
   Copy,
+  Download,
   ExternalLink,
   FolderPlus,
   Plus,
+  Power,
   RefreshCw,
   Star,
   Trash2,
@@ -19,6 +21,7 @@ import {
   generateFontSnippets,
   getCategoryLabel,
   getFallbackStack,
+  getSourceLabel,
   loadFontStylesheet,
   TYPOGRAPHY_ROLES,
 } from '@/lib/font-utils';
@@ -26,12 +29,14 @@ import type {
   CatalogFont,
   CollectionFontLink,
   FontCollection,
+  FontSource,
   SavedFont,
 } from '@/types/fonts';
 
 export interface InspectedFont {
   family: string;
-  source: 'google' | 'custom';
+  source: FontSource;
+  sourceId: string;
   category: string;
   designers: string[];
   weights: string[];
@@ -53,6 +58,7 @@ interface FontInspectorDrawerProps {
   darkPreview: boolean;
   onClose: () => void;
   onSaveToggle: () => Promise<void>;
+  onActivateToggle: () => Promise<void>;
   onUpdateSavedFont: (
     savedId: number,
     patch: Partial<Pick<SavedFont, 'notes' | 'tags' | 'is_favorite'>>
@@ -64,6 +70,7 @@ interface FontInspectorDrawerProps {
   ) => Promise<void>;
   onUpdateCollectionRole: (linkId: number, roleHint: string) => Promise<void>;
   onOpenNewCollection: () => void;
+  onOpenDesignSync: () => void;
   onApplyUpdate?: (savedFont: SavedFont) => Promise<void>;
 }
 
@@ -77,10 +84,12 @@ export function FontInspectorDrawer({
   darkPreview,
   onClose,
   onSaveToggle,
+  onActivateToggle,
   onUpdateSavedFont,
   onToggleCollectionMembership,
   onUpdateCollectionRole,
   onOpenNewCollection,
+  onOpenDesignSync,
   onApplyUpdate,
 }: FontInspectorDrawerProps) {
   const [sample, setSample] = useState(
@@ -97,10 +106,22 @@ export function FontInspectorDrawer({
   const [tagInput, setTagInput] = useState('');
   const [savingNotes, setSavingNotes] = useState(false);
   const [axisValues, setAxisValues] = useState<Record<string, number>>({});
+  const [desktopFiles, setDesktopFiles] = useState<
+    Array<{ weight: string; style: string; url: string; format: string }>
+  >([]);
+  const [loadingFiles, setLoadingFiles] = useState(false);
+  const [filesLoadedFor, setFilesLoadedFor] = useState<string | null>(null);
 
   useEffect(() => {
     if (!font) return;
-    loadFontStylesheet(font.family, font.source, font.weights, font.stylesheetUrl, false);
+    loadFontStylesheet(
+      font.family,
+      font.source,
+      font.weights,
+      font.stylesheetUrl,
+      false,
+      font.sourceId
+    );
     const defaultW = font.weights.includes('400') ? '400' : font.weights[0] ?? '400';
     setWeight(defaultW);
     const initialAxes: Record<string, number> = {};
@@ -108,6 +129,8 @@ export function FontInspectorDrawer({
       initialAxes[axis.tag] = axis.defaultValue;
     }
     setAxisValues(initialAxes);
+    setDesktopFiles([]);
+    setFilesLoadedFor(null);
   }, [font]);
 
   useEffect(() => {
@@ -119,6 +142,7 @@ export function FontInspectorDrawer({
   const snippets = generateFontSnippets({
     family: font.family,
     source: font.source,
+    source_id: font.sourceId,
     category: font.category,
     weights: font.weights,
     stylesheet_url: font.stylesheetUrl,
@@ -140,6 +164,29 @@ export function FontInspectorDrawer({
       window.setTimeout(() => setCopiedKey(null), 1800);
     } catch {
       // Ignore clipboard failures
+    }
+  };
+
+  const handleFetchDesktopFiles = async () => {
+    setLoadingFiles(true);
+    try {
+      const params = new URLSearchParams({
+        family: font.family,
+        source: font.source,
+        sourceId: font.sourceId,
+        weights: font.weights.join(','),
+        stylesheetUrl: font.stylesheetUrl,
+      });
+      const res = await fetch(`/api/fonts/files?${params.toString()}`);
+      if (res.ok) {
+        const data = (await res.json()) as {
+          files: Array<{ weight: string; style: string; url: string; format: string }>;
+        };
+        setDesktopFiles(data.files ?? []);
+        setFilesLoadedFor(font.family);
+      }
+    } finally {
+      setLoadingFiles(false);
     }
   };
 
@@ -216,17 +263,33 @@ export function FontInspectorDrawer({
               >
                 {font.family}
               </h2>
+              <span className="gf-badge gf-badge-accent">{getSourceLabel(font.source)}</span>
               <span className="gf-badge">{getCategoryLabel(font.category)}</span>
-              {font.isVariable && <span className="gf-badge gf-badge-accent">Variável</span>}
+              {font.isVariable && <span className="gf-badge">Variável</span>}
             </div>
             <p style={{ margin: '4px 0 0', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-              {font.designers.length > 0 ? font.designers.join(', ') : 'Fundição personalizada'} •{' '}
+              {font.designers.length > 0 ? font.designers.join(', ') : getSourceLabel(font.source)} •{' '}
               {font.license}
               {font.lastModified ? ` • Atualizada em ${formatDatePtBr(font.lastModified)}` : ''}
             </p>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="gf-switch"
+              data-active={savedRecord?.is_active ? 'true' : 'false'}
+              onClick={onActivateToggle}
+              title={
+                savedRecord?.is_active
+                  ? 'Ativa nos softwares de design — clique para desativar'
+                  : 'Ativar esta fonte nos seus softwares de design'
+              }
+            >
+              <Power size={13} />
+              {savedRecord?.is_active ? 'Ativa no software' : 'Ativar no software'}
+            </button>
+
             {savedRecord && (
               <button
                 type="button"
@@ -241,6 +304,7 @@ export function FontInspectorDrawer({
                 <Star size={15} fill={savedRecord.is_favorite ? 'currentColor' : 'none'} />
               </button>
             )}
+
             <button
               type="button"
               className={`gf-btn gf-btn-sm ${savedRecord ? '' : 'gf-btn-primary'}`}
@@ -254,10 +318,11 @@ export function FontInspectorDrawer({
               ) : (
                 <>
                   <Bookmark size={14} />
-                  Guardar no acervo
+                  Guardar
                 </>
               )}
             </button>
+
             <button type="button" className="gf-icon-btn" onClick={onClose} aria-label="Fechar">
               <X size={16} />
             </button>
@@ -265,6 +330,85 @@ export function FontInspectorDrawer({
         </div>
 
         <div className="gf-drawer-body">
+          {/* Desktop Activation Helper Bar */}
+          <div
+            style={{
+              padding: '12px 16px',
+              borderRadius: 10,
+              background: savedRecord?.is_active ? 'var(--success-soft)' : 'var(--bg-paper)',
+              border: `1px solid ${savedRecord?.is_active ? '#b7dfd1' : 'var(--border-hairline)'}`,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ fontSize: 13 }}>
+              {savedRecord?.is_active ? (
+                <span style={{ color: 'var(--success)', fontWeight: 600 }}>
+                  Ativa na sua biblioteca de design — disponível nos seus softwares até você desligar.
+                </span>
+              ) : (
+                <span style={{ color: 'var(--ink-secondary)' }}>
+                  Quer usar <strong>{font.family}</strong> no Figma, Photoshop ou Illustrator? Ative
+                  com um clique ou baixe os arquivos `.ttf`.
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="gf-btn gf-btn-sm"
+                onClick={handleFetchDesktopFiles}
+                disabled={loadingFiles}
+              >
+                <Download size={13} />
+                {loadingFiles ? 'Buscando...' : 'Baixar .ttf'}
+              </button>
+              <button type="button" className="gf-btn gf-btn-sm" onClick={onOpenDesignSync}>
+                Conectar Desktop
+              </button>
+            </div>
+          </div>
+
+          {filesLoadedFor === font.family && (
+            <div
+              style={{
+                padding: '12px 14px',
+                borderRadius: 10,
+                background: 'var(--bg-paper)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
+              <span className="gf-label" style={{ display: 'block', marginBottom: 8 }}>
+                Arquivos desktop disponíveis ({desktopFiles.length})
+              </span>
+              {desktopFiles.length === 0 ? (
+                <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                  Esta fundição não disponibiliza link `.ttf` direto por CSS. Use a página oficial
+                  da fundição para download manual.
+                </p>
+              ) : (
+                <div className="gf-chip-row">
+                  {desktopFiles.map((file, idx) => (
+                    <a
+                      key={`${file.url}-${idx}`}
+                      href={file.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      download
+                      className="gf-btn gf-btn-sm"
+                    >
+                      <Download size={12} />
+                      Peso {file.weight} {file.style === 'italic' ? 'Itálico' : ''} ({file.format})
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {savedRecord?.has_update && onApplyUpdate && (
             <div
               style={{
@@ -324,7 +468,7 @@ export function FontInspectorDrawer({
                     fontWeight: 500,
                   }}
                 >
-                  Página oficial <ExternalLink size={12} />
+                  Página da fundição <ExternalLink size={12} />
                 </a>
               )}
             </div>
@@ -499,11 +643,7 @@ export function FontInspectorDrawer({
                 }}
               >
                 <span className="gf-label">Coleções & Projetos</span>
-                <button
-                  type="button"
-                  className="gf-btn gf-btn-sm"
-                  onClick={onOpenNewCollection}
-                >
+                <button type="button" className="gf-btn gf-btn-sm" onClick={onOpenNewCollection}>
                   <FolderPlus size={13} />
                   Nova coleção
                 </button>
@@ -602,7 +742,7 @@ export function FontInspectorDrawer({
                   <input
                     className="gf-input"
                     style={{ height: 34 }}
-                    placeholder="Adicionar tag (ex.: editorial, títulos, tech)..."
+                    placeholder="Adicionar tag (ex.: cafeteria, editorial, títulos)..."
                     value={tagInput}
                     onChange={(e) => setTagInput(e.target.value)}
                   />
@@ -621,7 +761,7 @@ export function FontInspectorDrawer({
                 <textarea
                   id="inspector-notes"
                   className="gf-textarea"
-                  placeholder="Ex.: Excelente contraste em títulos H1 acima de 40px; combina muito bem com Plus Jakarta Sans..."
+                  placeholder="Ex.: Excelente contraste em títulos H1 acima de 40px; combina muito bem com Satoshi..."
                   value={notesDraft}
                   onChange={(e) => setNotesDraft(e.target.value)}
                 />
@@ -660,8 +800,8 @@ export function FontInspectorDrawer({
               }}
             >
               <span style={{ fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-                Guarde esta fonte no seu acervo para adicioná-la a coleções, criar tags e receber
-                alertas de atualização.
+                Guarde ou ative esta fonte para incluí-la em coleções, criar tags e receber alertas
+                de atualização.
               </span>
               <button type="button" className="gf-btn gf-btn-sm gf-btn-primary" onClick={onSaveToggle}>
                 <Bookmark size={13} />
@@ -682,7 +822,7 @@ export function FontInspectorDrawer({
                 flexWrap: 'wrap',
               }}
             >
-              <span className="gf-label">Código pronto para usar em projetos</span>
+              <span className="gf-label">Código pronto para usar em projetos web</span>
               <div className="gf-chip-row">
                 {(
                   [

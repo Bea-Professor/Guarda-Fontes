@@ -15,6 +15,11 @@ export default async function HomePage() {
     newestFamily: '',
     fetchedAt: new Date().toISOString(),
     source: 'live',
+    sourceCounts: {
+      google: 0,
+      fontshare: 0,
+      fontsource: 0,
+    },
   };
 
   try {

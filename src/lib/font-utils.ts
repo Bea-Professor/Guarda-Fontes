@@ -1,4 +1,4 @@
-import type { CatalogFont, FontCollection, SavedFont } from '@/types/fonts';
+import type { CatalogFont, FontCollection, FontSource, SavedFont } from '@/types/fonts';
 
 const loadedStylesheets = new Set<string>();
 
@@ -10,6 +10,20 @@ export const CATEGORY_LABELS: Record<string, string> = {
   Handwriting: 'Manuscrita',
 };
 
+export const SOURCE_LABELS: Record<FontSource, string> = {
+  google: 'Google Fonts',
+  fontshare: 'Fontshare',
+  fontsource: 'Fundição Indie',
+  custom: 'Customizada',
+};
+
+export const SOURCE_FILTER_OPTIONS = [
+  { value: 'all', label: 'Todas as fundições' },
+  { value: 'fontshare', label: 'Fontshare (ITF)' },
+  { value: 'fontsource', label: 'Fundições Indie' },
+  { value: 'google', label: 'Google Fonts' },
+] as const;
+
 export const CATEGORY_OPTIONS = [
   'Todas',
   'Sans Serif',
@@ -20,9 +34,12 @@ export const CATEGORY_OPTIONS = [
 ] as const;
 
 export const PROJECT_TYPES = [
+  'Cafeteria & Gastronomia',
   'Editorial',
   'Web / SaaS',
   'Identidade Visual',
+  'Moda & Beleza',
+  'Arquitetura',
   'E-commerce',
   'Portfólio',
   'App Mobile',
@@ -35,6 +52,15 @@ export const TYPOGRAPHY_ROLES = [
   'Destaque',
   'Código',
   'Geral',
+] as const;
+
+export const DESIGN_SOFTWARES = [
+  'Figma',
+  'Photoshop',
+  'Illustrator',
+  'InDesign',
+  'Affinity',
+  'Canva Desktop',
 ] as const;
 
 export const COLLECTION_SWATCHES = [
@@ -52,12 +78,16 @@ export const SAMPLE_SENTENCES = [
   'Tipografia é a voz visual de cada projeto.',
   'A rápida raposa marrom salta sobre o cão preguiçoso.',
   '0123456789 — AaBbCc Çç Ãã Éé Ôô',
-  'Ritmo, contraste e clareza editorial em cada detalhe.',
+  'Torrefação artesanal e café especial de origem.',
   'Arquitetura digital feita para durar.',
 ];
 
 export function getCategoryLabel(category: string): string {
   return CATEGORY_LABELS[category] ?? category;
+}
+
+export function getSourceLabel(source: FontSource): string {
+  return SOURCE_LABELS[source] ?? source;
 }
 
 export function getFallbackStack(category: string): string {
@@ -90,9 +120,7 @@ export function buildGoogleFontsCssUrl(
   if (previewOnly) {
     const previewWeights = numericWeights.includes('400')
       ? Array.from(
-          new Set(
-            ['400', '500', '600', '700'].filter((w) => numericWeights.includes(w))
-          )
+          new Set(['400', '500', '600', '700'].filter((w) => numericWeights.includes(w)))
         )
       : numericWeights.slice(0, 3);
     if (previewWeights.length === 0) {
@@ -107,19 +135,64 @@ export function buildGoogleFontsCssUrl(
   return `https://fonts.googleapis.com/css2?family=${encoded}:wght@${numericWeights.join(';')}&display=swap`;
 }
 
-export function loadFontStylesheet(
+export function buildFontshareCssUrl(slug: string, weights: string[] = ['400', '700']): string {
+  const numericWeights = Array.from(
+    new Set(
+      weights
+        .map((w) => w.replace(/[^0-9]/g, ''))
+        .filter((w) => /^\d{3}$/.test(w))
+    )
+  ).sort((a, b) => Number(a) - Number(b));
+
+  const wList = numericWeights.length > 0 ? numericWeights.join(',') : '400,700';
+  return `https://api.fontshare.com/v2/css?f[]=${encodeURIComponent(slug)}@${wList}&display=swap`;
+}
+
+export function buildFontsourceCssUrl(id: string): string {
+  return `https://cdn.jsdelivr.net/npm/@fontsource/${encodeURIComponent(id)}/index.css`;
+}
+
+export function resolveFontStylesheetUrl(
   family: string,
-  source: 'google' | 'custom',
+  source: FontSource,
   weights: string[] = ['400', '700'],
   customStylesheetUrl?: string,
+  sourceId?: string,
   previewOnly = false
+): string {
+  if (source === 'google') {
+    return buildGoogleFontsCssUrl(family, weights, previewOnly);
+  }
+  if (customStylesheetUrl && /^https?:\/\//i.test(customStylesheetUrl.trim())) {
+    return customStylesheetUrl.trim();
+  }
+  if (source === 'fontshare' && sourceId) {
+    return buildFontshareCssUrl(sourceId, weights);
+  }
+  if (source === 'fontsource' && sourceId) {
+    return buildFontsourceCssUrl(sourceId);
+  }
+  return '';
+}
+
+export function loadFontStylesheet(
+  family: string,
+  source: FontSource,
+  weights: string[] = ['400', '700'],
+  customStylesheetUrl?: string,
+  previewOnly = false,
+  sourceId?: string
 ): void {
   if (typeof document === 'undefined') return;
 
-  const url =
-    source === 'custom'
-      ? customStylesheetUrl?.trim()
-      : buildGoogleFontsCssUrl(family, weights, previewOnly);
+  const url = resolveFontStylesheetUrl(
+    family,
+    source,
+    weights,
+    customStylesheetUrl,
+    sourceId,
+    previewOnly
+  );
 
   if (!url || !/^https?:\/\//i.test(url)) return;
   if (loadedStylesheets.has(url)) return;
@@ -157,6 +230,23 @@ export function formatDateTimePtBr(dateStr: string | null | undefined): string {
   }).format(date);
 }
 
+export function formatRelativeSeconds(dateStr: string | null | undefined): string {
+  if (!dateStr) return 'nunca conectado';
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(dateStr).getTime()) / 1000));
+  if (diffSec < 20) return 'agora mesmo';
+  if (diffSec < 60) return `há ${diffSec}s`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `há ${diffMin} min`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `há ${diffHours}h`;
+  return formatDateTimePtBr(dateStr);
+}
+
+export function isBridgeOnline(dateStr: string | null | undefined): boolean {
+  if (!dateStr) return false;
+  return Date.now() - new Date(dateStr).getTime() < 35_000;
+}
+
 export function toNextFontIdentifier(family: string): string {
   return family
     .trim()
@@ -177,15 +267,20 @@ export function toCssVarName(family: string): string {
 
 export function generateFontSnippets(font: {
   family: string;
-  source: 'google' | 'custom';
+  source: FontSource;
+  source_id?: string;
   category: string;
   weights: string[];
   stylesheet_url?: string;
 }) {
-  const cssUrl =
-    font.source === 'custom' && font.stylesheet_url
-      ? font.stylesheet_url
-      : buildGoogleFontsCssUrl(font.family, font.weights);
+  const cssUrl = resolveFontStylesheetUrl(
+    font.family,
+    font.source,
+    font.weights,
+    font.stylesheet_url,
+    font.source_id,
+    false
+  );
   const fallback = getFallbackStack(font.category);
   const cssVar = toCssVarName(font.family);
   const nextImport = toNextFontIdentifier(font.family);
@@ -209,7 +304,9 @@ export function generateFontSnippets(font: {
   const nextjsCode =
     font.source === 'google'
       ? `import { ${nextImport} } from 'next/font/google';\n\nconst font = ${nextImport}({\n  subsets: ['latin'],\n  weight: [${(numericWeights.length ? numericWeights : ['400']).map((w) => `'${w}'`).join(', ')}],\n  variable: '${cssVar}',\n});`
-      : `import localFont from 'next/font/local';\n\nconst font = localFont({\n  src: './fonts/${font.family.toLowerCase().replace(/\s+/g, '-')}.woff2',\n  variable: '${cssVar}',\n});`;
+      : font.source === 'fontsource' && font.source_id
+        ? `// Instale com: npm install @fontsource/${font.source_id}\nimport '@fontsource/${font.source_id}';\n\n/* Use no CSS: font-family: '${font.family}', ${fallback}; */`
+        : `/* Adicione no <head> do layout.tsx */\n<link href="${cssUrl || 'URL_DA_FONTE'}" rel="stylesheet" />\n\n/* E no CSS: font-family: '${font.family}', ${fallback}; */`;
 
   const tailwindCode = `/* tailwind.config / @theme */\nfontFamily: {\n  '${font.family.toLowerCase().replace(/[^a-z0-9]+/g, '-')}': ["'${font.family}'", ${fallback
     .split(',')
@@ -225,10 +322,14 @@ export function generateCollectionCssBundle(
 ): string {
   const imports = items
     .map(({ font }) => {
-      const url =
-        font.source === 'google'
-          ? buildGoogleFontsCssUrl(font.family, font.weights)
-          : font.stylesheet_url;
+      const url = resolveFontStylesheetUrl(
+        font.family,
+        font.source,
+        font.weights,
+        font.stylesheet_url,
+        font.source_id,
+        false
+      );
       return url ? `@import url('${url}');` : `/* Fonte customizada: ${font.family} */`;
     })
     .join('\n');
@@ -251,16 +352,17 @@ export function generateCollectionCssBundle(
 export function catalogToSavedPayload(font: CatalogFont) {
   return {
     family: font.family,
-    source: 'google' as const,
+    source: font.source,
+    source_id: font.sourceId,
     category: font.category,
     designers: font.designers,
     weights: font.weights,
     subsets: font.subsets,
     is_variable: font.isVariable,
     axes: font.axes,
-    stylesheet_url: buildGoogleFontsCssUrl(font.family, font.weights),
-    foundry_url: `https://fonts.google.com/specimen/${encodeURIComponent(font.family).replace(/%20/g, '+')}`,
-    license: 'OFL / Open Source',
+    stylesheet_url: font.stylesheetUrl,
+    foundry_url: font.foundryUrl,
+    license: font.license,
     catalog_date_added: font.dateAdded || null,
     saved_catalog_modified: font.lastModified || null,
     latest_catalog_modified: font.lastModified || null,

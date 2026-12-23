@@ -7,10 +7,13 @@ import {
   Compass,
   Download,
   FolderKanban,
+  Laptop,
+  Lightbulb,
   LogIn,
   LogOut,
   Moon,
   Plus,
+  Power,
   RefreshCw,
   Search,
   Sparkles,
@@ -19,15 +22,21 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import {
+  buildFontshareCssUrl,
+  buildFontsourceCssUrl,
   buildGoogleFontsCssUrl,
   catalogToSavedPayload,
   CATEGORY_OPTIONS,
   formatDatePtBr,
   getCategoryLabel,
+  isBridgeOnline,
   SAMPLE_SENTENCES,
+  SOURCE_FILTER_OPTIONS,
 } from '@/lib/font-utils';
+import type { NicheFontRecommendation, ProjectNicheBoard } from '@/lib/niches';
 import type {
   ActiveTab,
+  BridgeDevice,
   CatalogFont,
   CatalogResponse,
   CatalogStats,
@@ -41,7 +50,9 @@ import { AuthModal } from './AuthModal';
 import { CollectionModal } from './CollectionModal';
 import { CollectionsView } from './CollectionsView';
 import { CustomFontModal } from './CustomFontModal';
+import { DesignSyncModal } from './DesignSyncModal';
 import { FontInspectorDrawer, type InspectedFont } from './FontInspectorDrawer';
+import { NichesView } from './NichesView';
 import { SpecimenCard } from './SpecimenCard';
 import { UpdatesView } from './UpdatesView';
 
@@ -65,6 +76,7 @@ export function GuardaFontesApp({
   const [collections, setCollections] = useState<FontCollection[]>([]);
   const [collectionLinks, setCollectionLinks] = useState<CollectionFontLink[]>([]);
   const [syncLogs, setSyncLogs] = useState<FontSyncLog[]>([]);
+  const [bridgeDevices, setBridgeDevices] = useState<BridgeDevice[]>([]);
   const [vaultLoading, setVaultLoading] = useState(false);
 
   // Navigation & Global Specimen Controls
@@ -79,10 +91,15 @@ export function GuardaFontesApp({
   const [catalogTotal, setCatalogTotal] = useState(initialTotalFiltered);
   const [catalogStats, setCatalogStats] = useState<CatalogStats>(initialStats);
   const [catalogPage, setCatalogPage] = useState(1);
-  const [catalogHasMore, setCatalogHasMore] = useState(initialCatalog.length < initialTotalFiltered);
+  const [catalogHasMore, setCatalogHasMore] = useState(
+    initialCatalog.length < initialTotalFiltered
+  );
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'google' | 'fontshare' | 'fontsource'>(
+    'all'
+  );
   const [categoryFilter, setCategoryFilter] = useState('Todas');
   const [variableOnly, setVariableOnly] = useState(false);
   const [sortBy, setSortBy] = useState<'popular' | 'trending' | 'newest' | 'updated' | 'alpha'>(
@@ -93,6 +110,7 @@ export function GuardaFontesApp({
   const [vaultSearch, setVaultSearch] = useState('');
   const [vaultCategory, setVaultCategory] = useState('Todas');
   const [vaultFavoritesOnly, setVaultFavoritesOnly] = useState(false);
+  const [vaultActiveOnly, setVaultActiveOnly] = useState(false);
   const [vaultCollectionFilter, setVaultCollectionFilter] = useState<string>('all');
 
   // Updates Radar state
@@ -108,6 +126,7 @@ export function GuardaFontesApp({
   const [collectionModalOpen, setCollectionModalOpen] = useState(false);
   const [editingCollection, setEditingCollection] = useState<FontCollection | null>(null);
   const [customFontModalOpen, setCustomFontModalOpen] = useState(false);
+  const [designSyncModalOpen, setDesignSyncModalOpen] = useState(false);
   const [savingFamily, setSavingFamily] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: 'default' | 'error' } | null>(null);
 
@@ -117,7 +136,7 @@ export function GuardaFontesApp({
   const showToast = useCallback((message: string, tone: 'default' | 'error' = 'default') => {
     setToast({ message, tone });
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 3600);
+    toastTimer.current = window.setTimeout(() => setToast(null), 3800);
   }, []);
 
   const requireAuth = useCallback((reason: string) => {
@@ -125,18 +144,32 @@ export function GuardaFontesApp({
     setAuthModalOpen(true);
   }, []);
 
-  // Debounce catalog search input
   useEffect(() => {
     const t = window.setTimeout(() => setDebouncedQuery(searchQuery.trim()), 260);
     return () => window.clearTimeout(t);
   }, [searchQuery]);
+
+  const loadBridgeDevices = useCallback(
+    async (userId: string) => {
+      const { data, error } = await supabase
+        .from('bridge_devices')
+        .select('*')
+        .eq('user_id', userId)
+        .order('last_seen_at', { ascending: false })
+        .limit(5);
+      if (!error && data) {
+        setBridgeDevices(data as BridgeDevice[]);
+      }
+    },
+    [supabase]
+  );
 
   // Load user's Supabase vault data
   const loadVaultData = useCallback(
     async (userId: string) => {
       setVaultLoading(true);
       try {
-        const [fontsRes, colsRes, linksRes, logsRes] = await Promise.all([
+        const [fontsRes, colsRes, linksRes, logsRes, devicesRes] = await Promise.all([
           supabase
             .from('saved_fonts')
             .select('*')
@@ -154,6 +187,12 @@ export function GuardaFontesApp({
             .eq('user_id', userId)
             .order('synced_at', { ascending: false })
             .limit(12),
+          supabase
+            .from('bridge_devices')
+            .select('*')
+            .eq('user_id', userId)
+            .order('last_seen_at', { ascending: false })
+            .limit(5),
         ]);
 
         if (fontsRes.error) throw fontsRes.error;
@@ -165,6 +204,7 @@ export function GuardaFontesApp({
         setCollections((colsRes.data ?? []) as FontCollection[]);
         setCollectionLinks((linksRes.data ?? []) as CollectionFontLink[]);
         setSyncLogs((logsRes.data ?? []) as FontSyncLog[]);
+        setBridgeDevices((devicesRes.data ?? []) as BridgeDevice[]);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Erro ao carregar seu acervo.';
         showToast(msg, 'error');
@@ -175,16 +215,13 @@ export function GuardaFontesApp({
     [supabase, showToast]
   );
 
-  // Track Supabase Auth session
   useEffect(() => {
     let mounted = true;
     supabase.auth.getUser().then(({ data }) => {
       if (!mounted) return;
       setUser(data.user ?? null);
       setAuthReady(true);
-      if (data.user) {
-        void loadVaultData(data.user.id);
-      }
+      if (data.user) void loadVaultData(data.user.id);
     });
 
     const {
@@ -200,6 +237,7 @@ export function GuardaFontesApp({
         setCollections([]);
         setCollectionLinks([]);
         setSyncLogs([]);
+        setBridgeDevices([]);
       }
     });
 
@@ -209,7 +247,17 @@ export function GuardaFontesApp({
     };
   }, [supabase, loadVaultData]);
 
-  // Fetch filtered catalog from /api/catalog
+  // Refresh bridge heartbeat status while DesignSyncModal is open
+  useEffect(() => {
+    if (!user || !designSyncModalOpen) return;
+    void loadBridgeDevices(user.id);
+    const interval = window.setInterval(() => {
+      void loadBridgeDevices(user.id);
+    }, 6000);
+    return () => window.clearInterval(interval);
+  }, [user, designSyncModalOpen, loadBridgeDevices]);
+
+  // Fetch filtered multi-foundry catalog
   const fetchCatalog = useCallback(
     async (page: number, append = false, forceRefresh = false) => {
       setCatalogLoading(true);
@@ -218,6 +266,7 @@ export function GuardaFontesApp({
           page: String(page),
           limit: '24',
           sort: sortBy,
+          source: sourceFilter,
         });
         if (debouncedQuery) params.set('q', debouncedQuery);
         if (categoryFilter !== 'Todas') params.set('category', categoryFilter);
@@ -239,7 +288,7 @@ export function GuardaFontesApp({
         setCatalogLoading(false);
       }
     },
-    [debouncedQuery, categoryFilter, variableOnly, sortBy, showToast]
+    [debouncedQuery, sourceFilter, categoryFilter, variableOnly, sortBy, showToast]
   );
 
   useEffect(() => {
@@ -248,9 +297,8 @@ export function GuardaFontesApp({
       return;
     }
     void fetchCatalog(1, false, false);
-  }, [debouncedQuery, categoryFilter, variableOnly, sortBy, fetchCatalog]);
+  }, [debouncedQuery, sourceFilter, categoryFilter, variableOnly, sortBy, fetchCatalog]);
 
-  // Fetch Updates Radar data
   const fetchUpdatesRadar = useCallback(
     async (forceRefresh = false) => {
       try {
@@ -283,6 +331,13 @@ export function GuardaFontesApp({
     return map;
   }, [savedFonts]);
 
+  const activeFonts = useMemo(
+    () => savedFonts.filter((f) => f.is_active),
+    [savedFonts]
+  );
+
+  const bridgeOnline = isBridgeOnline(bridgeDevices[0]?.last_seen_at);
+
   const collectionsById = useMemo(() => {
     const map = new Map<number, FontCollection>();
     for (const c of collections) map.set(c.id, c);
@@ -306,7 +361,6 @@ export function GuardaFontesApp({
     [savedFonts]
   );
 
-  // Filtered Vault items
   const filteredVaultFonts = useMemo(() => {
     const q = vaultSearch.trim().toLowerCase();
     const allowedByCol =
@@ -320,6 +374,7 @@ export function GuardaFontesApp({
 
     return savedFonts.filter((font) => {
       if (vaultFavoritesOnly && !font.is_favorite) return false;
+      if (vaultActiveOnly && !font.is_active) return false;
       if (vaultCategory !== 'Todas' && font.category !== vaultCategory) return false;
       if (allowedByCol && !allowedByCol.has(font.id)) return false;
       if (q) {
@@ -332,9 +387,138 @@ export function GuardaFontesApp({
       }
       return true;
     });
-  }, [savedFonts, vaultSearch, vaultCategory, vaultFavoritesOnly, vaultCollectionFilter, collectionLinks]);
+  }, [
+    savedFonts,
+    vaultSearch,
+    vaultCategory,
+    vaultFavoritesOnly,
+    vaultActiveOnly,
+    vaultCollectionFilter,
+    collectionLinks,
+  ]);
 
-  // Save or remove a catalog font in Supabase
+  // Helper: convert NicheFontRecommendation into insertable payload
+  const nicheFontToInsertPayload = (font: NicheFontRecommendation) => {
+    const stylesheetUrl =
+      font.source === 'google'
+        ? buildGoogleFontsCssUrl(font.family, font.weights)
+        : font.source === 'fontshare'
+          ? buildFontshareCssUrl(font.sourceId, font.weights)
+          : buildFontsourceCssUrl(font.sourceId);
+
+    const foundryUrl =
+      font.source === 'google'
+        ? `https://fonts.google.com/specimen/${encodeURIComponent(font.family).replace(/%20/g, '+')}`
+        : font.source === 'fontshare'
+          ? `https://www.fontshare.com/fonts/${encodeURIComponent(font.sourceId)}`
+          : `https://fontsource.org/fonts/${encodeURIComponent(font.sourceId)}`;
+
+    return {
+      family: font.family,
+      source: font.source,
+      source_id: font.sourceId,
+      category: font.category,
+      designers: font.source === 'fontshare' ? ['Indian Type Foundry'] : [],
+      weights: font.weights,
+      subsets: ['latin'],
+      is_variable: false,
+      axes: [],
+      stylesheet_url: stylesheetUrl,
+      foundry_url: foundryUrl,
+      license:
+        font.source === 'fontshare'
+          ? 'ITF Free Font License (Uso Comercial)'
+          : 'OFL / Open Source',
+      notes: font.reason,
+      tags: [font.role.toLowerCase()],
+    };
+  };
+
+  // Toggle ON/OFF activation for an existing SavedFont
+  const handleToggleActivateSavedFont = async (saved: SavedFont) => {
+    if (!user) return;
+    const nextActive = !saved.is_active;
+    setSavingFamily(saved.family);
+    try {
+      const { data, error } = await supabase
+        .from('saved_fonts')
+        .update({
+          is_active: nextActive,
+          activated_at: nextActive ? new Date().toISOString() : null,
+        })
+        .eq('id', saved.id)
+        .eq('user_id', user.id)
+        .select('*')
+        .single();
+      if (error) throw error;
+      setSavedFonts((prev) => prev.map((f) => (f.id === saved.id ? (data as SavedFont) : f)));
+      showToast(
+        nextActive
+          ? `"${saved.family}" ativada nos seus softwares de design!`
+          : `"${saved.family}" desativada dos softwares.`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao alterar ativação.', 'error');
+    } finally {
+      setSavingFamily(null);
+    }
+  };
+
+  // Activate/Deactivate from Catalog (auto-saves if not yet saved)
+  const handleToggleActivateCatalogFont = async (font: CatalogFont) => {
+    if (!user) {
+      requireAuth(
+        `Entre ou crie sua conta para ativar "${font.family}" diretamente nos seus softwares de design.`
+      );
+      return;
+    }
+
+    const existing = savedByFamily.get(font.family.toLowerCase());
+    if (existing) {
+      await handleToggleActivateSavedFont(existing);
+      return;
+    }
+
+    setSavingFamily(font.family);
+    try {
+      const { data, error } = await supabase
+        .from('saved_fonts')
+        .insert({
+          user_id: user.id,
+          ...catalogToSavedPayload(font),
+          is_active: true,
+          activated_at: new Date().toISOString(),
+        })
+        .select('*')
+        .single();
+      if (error) throw error;
+      setSavedFonts((prev) => [data as SavedFont, ...prev]);
+      showToast(`"${font.family}" guardada e ativada nos softwares de design!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao ativar fonte.', 'error');
+    } finally {
+      setSavingFamily(null);
+    }
+  };
+
+  // Deactivate ALL active fonts at once
+  const handleDeactivateAllFonts = async () => {
+    if (!user || activeFonts.length === 0) return;
+    try {
+      const { error } = await supabase
+        .from('saved_fonts')
+        .update({ is_active: false, activated_at: null })
+        .eq('user_id', user.id)
+        .eq('is_active', true);
+      if (error) throw error;
+      setSavedFonts((prev) => prev.map((f) => ({ ...f, is_active: false, activated_at: null })));
+      showToast('Todas as fontes foram desativadas dos softwares.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao desativar fontes.', 'error');
+    }
+  };
+
+  // Save or remove a catalog font
   const handleSaveCatalogFont = async (font: CatalogFont) => {
     if (!user) {
       requireAuth(`Entre ou crie sua conta gratuita para guardar "${font.family}" no seu acervo.`);
@@ -355,13 +539,12 @@ export function GuardaFontesApp({
         setCollectionLinks((prev) => prev.filter((l) => l.saved_font_id !== existing.id));
         showToast(`"${font.family}" removida do acervo.`);
       } else {
-        const payload = {
-          user_id: user.id,
-          ...catalogToSavedPayload(font),
-        };
         const { data, error } = await supabase
           .from('saved_fonts')
-          .insert(payload)
+          .insert({
+            user_id: user.id,
+            ...catalogToSavedPayload(font),
+          })
           .select('*')
           .single();
         if (error) throw error;
@@ -375,7 +558,6 @@ export function GuardaFontesApp({
     }
   };
 
-  // Remove a saved font directly
   const handleRemoveSavedFont = async (saved: SavedFont) => {
     if (!user) return;
     setSavingFamily(saved.family);
@@ -396,7 +578,177 @@ export function GuardaFontesApp({
     }
   };
 
-  // Add custom third-party font
+  // Niche single font save / activate
+  const handleSaveNicheFont = async (font: NicheFontRecommendation) => {
+    if (!user) {
+      requireAuth(`Entre na sua conta para guardar "${font.family}" no seu acervo.`);
+      return;
+    }
+    const existing = savedByFamily.get(font.family.toLowerCase());
+    if (existing) {
+      await handleRemoveSavedFont(existing);
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from('saved_fonts')
+        .insert({
+          user_id: user.id,
+          ...nicheFontToInsertPayload(font),
+        })
+        .select('*')
+        .single();
+      if (error) throw error;
+      setSavedFonts((prev) => [data as SavedFont, ...prev]);
+      showToast(`"${font.family}" guardada no seu acervo!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao guardar fonte.', 'error');
+    }
+  };
+
+  const handleActivateNicheFont = async (font: NicheFontRecommendation) => {
+    if (!user) {
+      requireAuth(`Entre na sua conta para ativar "${font.family}" nos seus softwares.`);
+      return;
+    }
+    const existing = savedByFamily.get(font.family.toLowerCase());
+    if (existing) {
+      await handleToggleActivateSavedFont(existing);
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from('saved_fonts')
+        .insert({
+          user_id: user.id,
+          ...nicheFontToInsertPayload(font),
+          is_active: true,
+          activated_at: new Date().toISOString(),
+        })
+        .select('*')
+        .single();
+      if (error) throw error;
+      setSavedFonts((prev) => [data as SavedFont, ...prev]);
+      showToast(`"${font.family}" ativada nos seus softwares!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao ativar fonte.', 'error');
+    }
+  };
+
+  // Save entire curated Niche Board as a Collection in 1 click!
+  const handleSaveWholeNicheAsCollection = async (board: ProjectNicheBoard) => {
+    if (!user) {
+      requireAuth(`Entre na sua conta para salvar o kit "${board.title}" como coleção.`);
+      return;
+    }
+    try {
+      const { data: createdCol, error: colErr } = await supabase
+        .from('collections')
+        .insert({
+          user_id: user.id,
+          name: board.title,
+          description: board.subtitle,
+          color: board.accentColor,
+          project_type: board.projectType,
+        })
+        .select('*')
+        .single();
+      if (colErr) throw colErr;
+      const newCollection = createdCol as FontCollection;
+
+      const updatedSaved = [...savedFonts];
+      const newLinks: CollectionFontLink[] = [];
+
+      for (const rec of board.fonts) {
+        let saved = updatedSaved.find((f) => f.family.toLowerCase() === rec.family.toLowerCase());
+        if (!saved) {
+          const { data: insertedFont } = await supabase
+            .from('saved_fonts')
+            .insert({
+              user_id: user.id,
+              ...nicheFontToInsertPayload(rec),
+            })
+            .select('*')
+            .single();
+          if (insertedFont) {
+            saved = insertedFont as SavedFont;
+            updatedSaved.unshift(saved);
+          }
+        }
+        if (saved) {
+          const { data: linkData } = await supabase
+            .from('collection_fonts')
+            .insert({
+              user_id: user.id,
+              collection_id: newCollection.id,
+              saved_font_id: saved.id,
+              role_hint: rec.role,
+            })
+            .select('*')
+            .single();
+          if (linkData) newLinks.push(linkData as CollectionFontLink);
+        }
+      }
+
+      setCollections((prev) => [newCollection, ...prev]);
+      setSavedFonts(updatedSaved);
+      setCollectionLinks((prev) => [...prev, ...newLinks]);
+      showToast(`Coleção "${board.title}" criada com ${newLinks.length} fontes!`);
+      setActiveTab('collections');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao salvar coleção do nicho.', 'error');
+    }
+  };
+
+  // Activate entire curated Niche Board in 1 click!
+  const handleActivateWholeNiche = async (board: ProjectNicheBoard) => {
+    if (!user) {
+      requireAuth(`Entre na sua conta para ativar o kit "${board.title}" nos seus softwares.`);
+      return;
+    }
+    try {
+      const nextSaved = [...savedFonts];
+      const nowIso = new Date().toISOString();
+
+      for (const rec of board.fonts) {
+        const idx = nextSaved.findIndex((f) => f.family.toLowerCase() === rec.family.toLowerCase());
+        if (idx >= 0) {
+          const existing = nextSaved[idx];
+          if (!existing.is_active) {
+            const { data } = await supabase
+              .from('saved_fonts')
+              .update({ is_active: true, activated_at: nowIso })
+              .eq('id', existing.id)
+              .eq('user_id', user.id)
+              .select('*')
+              .single();
+            if (data) nextSaved[idx] = data as SavedFont;
+          }
+        } else {
+          const { data } = await supabase
+            .from('saved_fonts')
+            .insert({
+              user_id: user.id,
+              ...nicheFontToInsertPayload(rec),
+              is_active: true,
+              activated_at: nowIso,
+            })
+            .select('*')
+            .single();
+          if (data) nextSaved.unshift(data as SavedFont);
+        }
+      }
+
+      setSavedFonts(nextSaved);
+      showToast(
+        `Kit "${board.title}" (${board.fonts.length} fontes) ativado nos seus softwares!`
+      );
+      setDesignSyncModalOpen(true);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao ativar kit.', 'error');
+    }
+  };
+
   const handleAddCustomFont = async (payload: {
     family: string;
     category: string;
@@ -418,6 +770,7 @@ export function GuardaFontesApp({
         .insert({
           user_id: user.id,
           source: 'custom',
+          source_id: '',
           is_variable: false,
           axes: [],
           subsets: ['latin'],
@@ -437,7 +790,6 @@ export function GuardaFontesApp({
     }
   };
 
-  // Update notes, tags, or favorite on saved font
   const handleUpdateSavedFont = async (
     savedId: number,
     patch: Partial<Pick<SavedFont, 'notes' | 'tags' | 'is_favorite'>>
@@ -459,7 +811,6 @@ export function GuardaFontesApp({
     }
   };
 
-  // Collections CRUD
   const handleSaveCollection = async (payload: {
     name: string;
     description: string;
@@ -523,7 +874,6 @@ export function GuardaFontesApp({
     }
   };
 
-  // Collection <-> Font membership
   const handleToggleCollectionMembership = async (
     collectionId: number,
     savedFontId: number,
@@ -580,7 +930,6 @@ export function GuardaFontesApp({
     }
   };
 
-  // Full Live Sync: refreshes Google Fonts catalog, checks saved fonts for newer modified dates, and logs sync in Supabase
   const handleSyncCatalogAndVault = async () => {
     setSyncing(true);
     try {
@@ -589,16 +938,16 @@ export function GuardaFontesApp({
 
       if (!user) {
         showToast(
-          `Catálogo atualizado: ${updatesData.stats.totalFamilies.toLocaleString('pt-BR')} famílias sincronizadas.`
+          `Catálogo atualizado: ${updatesData.stats.totalFamilies.toLocaleString('pt-BR')} famílias de 3 fundições.`
         );
         return;
       }
 
-      const googleSaved = savedFonts.filter((f) => f.source === 'google');
+      const catalogSaved = savedFonts.filter((f) => f.source !== 'custom');
       let updatedInVault = 0;
 
-      if (googleSaved.length > 0) {
-        const familiesParam = googleSaved.map((f) => f.family).join('|');
+      if (catalogSaved.length > 0) {
+        const familiesParam = catalogSaved.map((f) => f.family).join('|');
         const batchRes = await fetch(
           `/api/catalog?refresh=0&families=${encodeURIComponent(familiesParam)}`
         );
@@ -611,7 +960,7 @@ export function GuardaFontesApp({
           const nextSaved = [...savedFonts];
           for (let i = 0; i < nextSaved.length; i += 1) {
             const saved = nextSaved[i];
-            if (saved.source !== 'google') continue;
+            if (saved.source === 'custom') continue;
             const live = liveByName.get(saved.family.toLowerCase());
             if (!live) continue;
 
@@ -632,9 +981,7 @@ export function GuardaFontesApp({
                 .eq('user_id', user.id)
                 .select('*')
                 .single();
-              if (data) {
-                nextSaved[i] = data as SavedFont;
-              }
+              if (data) nextSaved[i] = data as SavedFont;
             }
           }
           setSavedFonts(nextSaved);
@@ -673,13 +1020,10 @@ export function GuardaFontesApp({
     }
   };
 
-  // Apply live catalog update to a saved font
   const handleApplyUpdateToSavedFont = async (savedFont: SavedFont) => {
     if (!user) return;
     try {
-      const res = await fetch(
-        `/api/catalog?families=${encodeURIComponent(savedFont.family)}`
-      );
+      const res = await fetch(`/api/catalog?families=${encodeURIComponent(savedFont.family)}`);
       if (!res.ok) throw new Error('Falha ao obter metadados mais recentes.');
       const data = (await res.json()) as { items: CatalogFont[] };
       const live = data.items.find(
@@ -695,7 +1039,7 @@ export function GuardaFontesApp({
           is_variable: live.isVariable,
           axes: live.axes,
           designers: live.designers,
-          stylesheet_url: buildGoogleFontsCssUrl(live.family, live.weights),
+          stylesheet_url: live.stylesheetUrl,
           saved_catalog_modified: live.lastModified,
           latest_catalog_modified: live.lastModified,
           has_update: false,
@@ -722,7 +1066,6 @@ export function GuardaFontesApp({
     }
   };
 
-  // Export entire vault backup JSON
   const handleExportVaultJson = () => {
     const payload = {
       exportedAt: new Date().toISOString(),
@@ -746,16 +1089,17 @@ export function GuardaFontesApp({
   const openInspectorFromCatalog = (font: CatalogFont) => {
     setInspectedFont({
       family: font.family,
-      source: 'google',
+      source: font.source,
+      sourceId: font.sourceId,
       category: font.category,
       designers: font.designers,
       weights: font.weights,
       subsets: font.subsets,
       isVariable: font.isVariable,
       axes: font.axes,
-      stylesheetUrl: buildGoogleFontsCssUrl(font.family, font.weights),
-      foundryUrl: `https://fonts.google.com/specimen/${encodeURIComponent(font.family).replace(/%20/g, '+')}`,
-      license: 'OFL / Open Source',
+      stylesheetUrl: font.stylesheetUrl,
+      foundryUrl: font.foundryUrl,
+      license: font.license,
       dateAdded: font.dateAdded || null,
       lastModified: font.lastModified || null,
     });
@@ -765,6 +1109,7 @@ export function GuardaFontesApp({
     setInspectedFont({
       family: saved.family,
       source: saved.source,
+      sourceId: saved.source_id,
       category: saved.category,
       designers: saved.designers,
       weights: saved.weights,
@@ -776,6 +1121,26 @@ export function GuardaFontesApp({
       license: saved.license,
       dateAdded: saved.catalog_date_added,
       lastModified: saved.latest_catalog_modified ?? saved.saved_catalog_modified,
+    });
+  };
+
+  const openInspectorFromNiche = (font: NicheFontRecommendation) => {
+    const payload = nicheFontToInsertPayload(font);
+    setInspectedFont({
+      family: payload.family,
+      source: payload.source,
+      sourceId: payload.source_id,
+      category: payload.category,
+      designers: payload.designers,
+      weights: payload.weights,
+      subsets: payload.subsets,
+      isVariable: payload.is_variable,
+      axes: payload.axes,
+      stylesheetUrl: payload.stylesheet_url,
+      foundryUrl: payload.foundry_url,
+      license: payload.license,
+      dateAdded: null,
+      lastModified: null,
     });
   };
 
@@ -797,19 +1162,68 @@ export function GuardaFontesApp({
     if (fromCatalog) {
       await handleSaveCatalogFont(fromCatalog);
     } else if (user) {
-      await handleAddCustomFont({
+      const { data, error } = await supabase
+        .from('saved_fonts')
+        .insert({
+          user_id: user.id,
+          family: inspectedFont.family,
+          source: inspectedFont.source,
+          source_id: inspectedFont.sourceId,
+          category: inspectedFont.category,
+          designers: inspectedFont.designers,
+          weights: inspectedFont.weights,
+          subsets: inspectedFont.subsets,
+          is_variable: inspectedFont.isVariable,
+          axes: inspectedFont.axes,
+          stylesheet_url: inspectedFont.stylesheetUrl,
+          foundry_url: inspectedFont.foundryUrl,
+          license: inspectedFont.license,
+        })
+        .select('*')
+        .single();
+      if (!error && data) {
+        setSavedFonts((prev) => [data as SavedFont, ...prev]);
+        showToast(`"${inspectedFont.family}" guardada no seu acervo!`);
+      }
+    } else {
+      requireAuth(`Entre ou crie sua conta para guardar "${inspectedFont.family}".`);
+    }
+  };
+
+  const handleInspectorActivateToggle = async () => {
+    if (!inspectedFont) return;
+    if (!user) {
+      requireAuth(`Entre na sua conta para ativar "${inspectedFont.family}" nos seus softwares.`);
+      return;
+    }
+    if (inspectedSavedRecord) {
+      await handleToggleActivateSavedFont(inspectedSavedRecord);
+      return;
+    }
+    const { data, error } = await supabase
+      .from('saved_fonts')
+      .insert({
+        user_id: user.id,
         family: inspectedFont.family,
+        source: inspectedFont.source,
+        source_id: inspectedFont.sourceId,
         category: inspectedFont.category,
         designers: inspectedFont.designers,
         weights: inspectedFont.weights,
+        subsets: inspectedFont.subsets,
+        is_variable: inspectedFont.isVariable,
+        axes: inspectedFont.axes,
         stylesheet_url: inspectedFont.stylesheetUrl,
         foundry_url: inspectedFont.foundryUrl,
         license: inspectedFont.license,
-        notes: '',
-        tags: [],
-      });
-    } else {
-      requireAuth(`Entre ou crie sua conta para guardar "${inspectedFont.family}".`);
+        is_active: true,
+        activated_at: new Date().toISOString(),
+      })
+      .select('*')
+      .single();
+    if (!error && data) {
+      setSavedFonts((prev) => [data as SavedFont, ...prev]);
+      showToast(`"${inspectedFont.family}" ativada nos seus softwares!`);
     }
   };
 
@@ -829,7 +1243,7 @@ export function GuardaFontesApp({
             </div>
             <div className="gf-brand-text">
               <span className="gf-brand-title">Guarda-Fontes</span>
-              <span className="gf-brand-sub">Repositório & Coleções Tipográficas</span>
+              <span className="gf-brand-sub">Acervo, Ativação & Coleções</span>
             </div>
           </div>
 
@@ -850,11 +1264,21 @@ export function GuardaFontesApp({
             <button
               type="button"
               className="gf-nav-btn"
+              data-active={activeTab === 'niches'}
+              onClick={() => setActiveTab('niches')}
+            >
+              <Lightbulb size={15} />
+              Por Projeto
+            </button>
+
+            <button
+              type="button"
+              className="gf-nav-btn"
               data-active={activeTab === 'vault'}
               onClick={() => setActiveTab('vault')}
             >
               <Bookmark size={15} />
-              Meu Acervo
+              Acervo
               <span className="gf-nav-count">{savedFonts.length}</span>
             </button>
 
@@ -884,6 +1308,17 @@ export function GuardaFontesApp({
           <div className="gf-header-actions">
             <button
               type="button"
+              className="gf-active-pill"
+              data-online={bridgeOnline ? 'true' : 'false'}
+              onClick={() => setDesignSyncModalOpen(true)}
+              title="Gerenciar fontes ativas nos softwares de design (Figma, Photoshop, Illustrator...)"
+            >
+              <Laptop size={14} />
+              <span>Ativas ({activeFonts.length})</span>
+            </button>
+
+            <button
+              type="button"
               className="gf-icon-btn"
               onClick={() => setDarkPreview((v) => !v)}
               title={darkPreview ? 'Espécimes em fundo claro' : 'Espécimes em fundo escuro'}
@@ -905,7 +1340,7 @@ export function GuardaFontesApp({
                   />
                   <span
                     style={{
-                      maxWidth: 150,
+                      maxWidth: 130,
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap',
@@ -934,7 +1369,7 @@ export function GuardaFontesApp({
                 }}
               >
                 <LogIn size={14} />
-                Entrar / Criar conta
+                Entrar
               </button>
             )}
           </div>
@@ -947,30 +1382,36 @@ export function GuardaFontesApp({
           <div>
             <p className="gf-hero-eyebrow">
               {activeTab === 'catalog'
-                ? 'Catálogo sincronizado em tempo real'
-                : activeTab === 'vault'
-                  ? 'Sua biblioteca pessoal na nuvem'
-                  : activeTab === 'collections'
-                    ? 'Kits tipográficos por projeto'
-                    : 'Radar de novidades & versões'}
+                ? 'Google Fonts • Fontshare • Fundições Indie'
+                : activeTab === 'niches'
+                  ? 'Curadoria por nicho e identidade visual'
+                  : activeTab === 'vault'
+                    ? 'Sua biblioteca pessoal sincronizada'
+                    : activeTab === 'collections'
+                      ? 'Kits tipográficos por projeto'
+                      : 'Radar de novidades & versões'}
             </p>
             <h1 className="gf-hero-title">
               {activeTab === 'catalog'
-                ? 'Explore, teste e guarde fontes para futuros projetos.'
-                : activeTab === 'vault'
-                  ? 'Meu acervo de tipografia.'
-                  : activeTab === 'collections'
-                    ? 'Coleções & combinações tipográficas.'
-                    : 'Sempre em dia com novas fontes e atualizações.'}
+                ? 'Explore, ative nos seus softwares e guarde para projetos.'
+                : activeTab === 'niches'
+                  ? 'Sugestões de fontes prontas por tipo de projeto.'
+                  : activeTab === 'vault'
+                    ? 'Meu acervo de tipografia.'
+                    : activeTab === 'collections'
+                      ? 'Coleções & combinações tipográficas.'
+                      : 'Sempre em dia com novas fontes e atualizações.'}
             </h1>
             <p className="gf-hero-desc">
               {activeTab === 'catalog'
-                ? 'Experimente frases em português, ajuste peso e tamanho em tempo real, salve suas favoritas em coleções e copie o código pronto para CSS, HTML, Next.js ou Tailwind.'
-                : activeTab === 'vault'
-                  ? 'Todas as fontes que você selecionou do catálogo e suas fundições personalizadas reunidas com notas, tags e exportação rápida.'
-                  : activeTab === 'collections'
-                    ? 'Organize famílias por projeto, defina papéis de título e corpo, teste a hierarquia ao vivo e baixe o kit CSS completo.'
-                    : 'Acompanhe lançamentos recentes do catálogo e receba alertas quando uma fonte guardada receber novos pesos ou eixos variáveis.'}
+                ? 'Reunimos mais de 2.400 famílias entre Google Fonts, Fontshare (ITF) e fundições independentes. Ligue qualquer fonte com um clique para deixá-la ativa no seu software de design e desligue quando terminar.'
+                : activeTab === 'niches'
+                  ? 'Começando uma cafeteria, marca de moda, clínica ou startup? Escolha o nicho, veja a combinação tipográfica ao vivo e salve ou ative o kit inteiro com um clique.'
+                  : activeTab === 'vault'
+                    ? 'Todas as fontes guardadas e ativas nos seus softwares, além de fundições customizadas, notas pessoais e backup em JSON.'
+                    : activeTab === 'collections'
+                      ? 'Organize famílias por cliente ou projeto, defina papéis de título e corpo, teste a hierarquia ao vivo e exporte o kit CSS completo.'
+                      : 'Acompanhe lançamentos recentes e receba alertas quando uma fonte guardada receber novos pesos ou eixos variáveis.'}
             </p>
           </div>
 
@@ -981,21 +1422,31 @@ export function GuardaFontesApp({
                 {catalogStats.totalFamilies.toLocaleString('pt-BR')}
               </div>
               <div className="gf-stat-meta">
-                Última atualiz. {formatDatePtBr(catalogStats.latestModifiedDate)}
+                {catalogStats.sourceCounts.fontshare} Fontshare •{' '}
+                {catalogStats.sourceCounts.fontsource} Indie
               </div>
             </div>
-            <div className="gf-stat-box">
-              <div className="gf-stat-label">Guardadas</div>
-              <div className="gf-stat-value">{savedFonts.length}</div>
+            <div
+              className="gf-stat-box"
+              style={{ cursor: 'pointer' }}
+              onClick={() => setDesignSyncModalOpen(true)}
+            >
+              <div className="gf-stat-label">Ativas no software</div>
+              <div
+                className="gf-stat-value"
+                style={{ color: activeFonts.length > 0 ? 'var(--success)' : undefined }}
+              >
+                {activeFonts.length}
+              </div>
               <div className="gf-stat-meta">
-                {collections.length} {collections.length === 1 ? 'coleção' : 'coleções'}
+                {bridgeOnline ? 'Desktop conectado' : `${savedFonts.length} no acervo`}
               </div>
             </div>
           </div>
         </section>
 
-        {/* Global Live Specimen Controls (visible on Catalog, Vault, Updates) */}
-        {activeTab !== 'collections' && (
+        {/* Global Live Specimen Controls (Catalog, Vault, Updates) */}
+        {activeTab !== 'collections' && activeTab !== 'niches' && (
           <section className="gf-toolbar" aria-label="Controles de prévia e filtros">
             <div className="gf-toolbar-row">
               <div className="gf-input-wrap" style={{ flex: 2 }}>
@@ -1052,16 +1503,63 @@ export function GuardaFontesApp({
             </div>
 
             {activeTab === 'catalog' && (
-              <div className="gf-toolbar-row" style={{ justifyContent: 'space-between' }}>
-                <div className="gf-input-wrap" style={{ maxWidth: 340 }}>
-                  <Search size={15} className="gf-input-icon" />
-                  <input
-                    aria-label="Buscar fonte por nome ou designer"
-                    className="gf-input gf-input-with-icon"
-                    placeholder="Buscar família ou designer..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                  />
+              <>
+                <div className="gf-toolbar-row" style={{ justifyContent: 'space-between' }}>
+                  <div className="gf-input-wrap" style={{ maxWidth: 320 }}>
+                    <Search size={15} className="gf-input-icon" />
+                    <input
+                      aria-label="Buscar fonte por nome ou designer"
+                      className="gf-input gf-input-with-icon"
+                      placeholder="Buscar família ou designer (ex.: Satoshi, Clash)..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                    />
+                  </div>
+
+                  {/* Multi-foundry source pills */}
+                  <div className="gf-chip-row">
+                    {SOURCE_FILTER_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className="gf-chip"
+                        data-active={sourceFilter === opt.value ? 'true' : 'false'}
+                        onClick={() => setSourceFilter(opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <select
+                      aria-label="Ordenar catálogo"
+                      className="gf-select"
+                      value={sortBy}
+                      onChange={(e) =>
+                        setSortBy(
+                          e.target.value as 'popular' | 'trending' | 'newest' | 'updated' | 'alpha'
+                        )
+                      }
+                    >
+                      <option value="popular">Mais populares</option>
+                      <option value="trending">Em alta</option>
+                      <option value="newest">Mais novas</option>
+                      <option value="updated">Atualizadas recentemente</option>
+                      <option value="alpha">Ordem alfabética (A–Z)</option>
+                    </select>
+
+                    <button
+                      type="button"
+                      className="gf-btn"
+                      onClick={handleSyncCatalogAndVault}
+                      disabled={syncing}
+                      title="Sincronizar todas as fundições ao vivo"
+                    >
+                      <RefreshCw size={14} className={syncing ? 'gf-spin' : undefined} />
+                      Atualizar
+                    </button>
+                  </div>
                 </div>
 
                 <div className="gf-chip-row">
@@ -1073,7 +1571,7 @@ export function GuardaFontesApp({
                       data-active={categoryFilter === cat ? 'true' : 'false'}
                       onClick={() => setCategoryFilter(cat)}
                     >
-                      {cat === 'Todas' ? 'Todas' : getCategoryLabel(cat)}
+                      {cat === 'Todas' ? 'Todas as categorias' : getCategoryLabel(cat)}
                     </button>
                   ))}
 
@@ -1083,45 +1581,15 @@ export function GuardaFontesApp({
                     data-active={variableOnly ? 'true' : 'false'}
                     onClick={() => setVariableOnly((v) => !v)}
                   >
-                    Variáveis
+                    Apenas Variáveis
                   </button>
                 </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <select
-                    aria-label="Ordenar catálogo"
-                    className="gf-select"
-                    value={sortBy}
-                    onChange={(e) =>
-                      setSortBy(
-                        e.target.value as 'popular' | 'trending' | 'newest' | 'updated' | 'alpha'
-                      )
-                    }
-                  >
-                    <option value="popular">Mais populares</option>
-                    <option value="trending">Em alta</option>
-                    <option value="newest">Mais novas</option>
-                    <option value="updated">Atualizadas recentemente</option>
-                    <option value="alpha">Ordem alfabética (A–Z)</option>
-                  </select>
-
-                  <button
-                    type="button"
-                    className="gf-btn"
-                    onClick={handleSyncCatalogAndVault}
-                    disabled={syncing}
-                    title="Sincronizar catálogo ao vivo"
-                  >
-                    <RefreshCw size={14} className={syncing ? 'gf-spin' : undefined} />
-                    Atualizar
-                  </button>
-                </div>
-              </div>
+              </>
             )}
 
             {activeTab === 'vault' && (
               <div className="gf-toolbar-row" style={{ justifyContent: 'space-between' }}>
-                <div className="gf-input-wrap" style={{ maxWidth: 320 }}>
+                <div className="gf-input-wrap" style={{ maxWidth: 300 }}>
                   <Search size={15} className="gf-input-icon" />
                   <input
                     aria-label="Filtrar meu acervo"
@@ -1133,6 +1601,26 @@ export function GuardaFontesApp({
                 </div>
 
                 <div className="gf-chip-row">
+                  <button
+                    type="button"
+                    className="gf-chip"
+                    data-active={vaultActiveOnly ? 'true' : 'false'}
+                    onClick={() => setVaultActiveOnly((v) => !v)}
+                  >
+                    <Power size={12} />
+                    Ativas ({activeFonts.length})
+                  </button>
+
+                  <button
+                    type="button"
+                    className="gf-chip"
+                    data-active={vaultFavoritesOnly ? 'true' : 'false'}
+                    onClick={() => setVaultFavoritesOnly((v) => !v)}
+                  >
+                    <Star size={12} fill={vaultFavoritesOnly ? 'currentColor' : 'none'} />
+                    Favoritas
+                  </button>
+
                   {CATEGORY_OPTIONS.map((cat) => (
                     <button
                       key={cat}
@@ -1144,16 +1632,6 @@ export function GuardaFontesApp({
                       {cat === 'Todas' ? 'Todas' : getCategoryLabel(cat)}
                     </button>
                   ))}
-
-                  <button
-                    type="button"
-                    className="gf-chip"
-                    data-active={vaultFavoritesOnly ? 'true' : 'false'}
-                    onClick={() => setVaultFavoritesOnly((v) => !v)}
-                  >
-                    <Star size={12} fill={vaultFavoritesOnly ? 'currentColor' : 'none'} />
-                    Favoritas
-                  </button>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -1198,7 +1676,7 @@ export function GuardaFontesApp({
           </section>
         )}
 
-        {/* TAB 1: LIVE CATALOG */}
+        {/* TAB 1: MULTI-FOUNDRY LIVE CATALOG */}
         {activeTab === 'catalog' && (
           <section>
             <div
@@ -1213,7 +1691,8 @@ export function GuardaFontesApp({
             >
               <span>
                 Exibindo <strong>{catalogItems.length}</strong> de{' '}
-                <strong>{catalogTotal.toLocaleString('pt-BR')}</strong> famílias
+                <strong>{catalogTotal.toLocaleString('pt-BR')}</strong> famílias • última
+                atualização do catálogo em {formatDatePtBr(catalogStats.latestModifiedDate)}
               </span>
               {catalogLoading && <span>Atualizando lista...</span>}
             </div>
@@ -1228,6 +1707,7 @@ export function GuardaFontesApp({
                   className="gf-btn"
                   onClick={() => {
                     setSearchQuery('');
+                    setSourceFilter('all');
                     setCategoryFilter('Todas');
                     setVariableOnly(false);
                   }}
@@ -1242,18 +1722,21 @@ export function GuardaFontesApp({
                     const saved = savedByFamily.get(font.family.toLowerCase());
                     return (
                       <SpecimenCard
-                        key={font.family}
+                        key={`${font.source}-${font.family}`}
                         font={{
                           family: font.family,
-                          source: 'google',
+                          source: font.source,
+                          sourceId: font.sourceId,
                           category: font.category,
                           designers: font.designers,
                           weights: font.weights,
                           isVariable: font.isVariable,
+                          stylesheetUrl: font.stylesheetUrl,
                           lastModified: font.lastModified,
                           dateAdded: font.dateAdded,
                           savedId: saved?.id,
                           isFavorite: saved?.is_favorite,
+                          isActive: saved?.is_active,
                           hasUpdate: saved?.has_update,
                           notes: saved?.notes,
                           tags: saved?.tags,
@@ -1266,6 +1749,7 @@ export function GuardaFontesApp({
                         saving={savingFamily === font.family}
                         collectionsForFont={saved ? collectionsBySavedId.get(saved.id) ?? [] : []}
                         onSaveToggle={() => handleSaveCatalogFont(font)}
+                        onActivateToggle={() => handleToggleActivateCatalogFont(font)}
                         onInspect={() => openInspectorFromCatalog(font)}
                         onFavoriteToggle={
                           saved
@@ -1301,7 +1785,21 @@ export function GuardaFontesApp({
           </section>
         )}
 
-        {/* TAB 2: PERSONAL VAULT */}
+        {/* TAB 2: CURATED NICHES BY PROJECT */}
+        {activeTab === 'niches' && (
+          <NichesView
+            savedByFamily={savedByFamily}
+            darkPreview={darkPreview}
+            onToggleDarkPreview={() => setDarkPreview((v) => !v)}
+            onActivateNicheFont={handleActivateNicheFont}
+            onSaveNicheFont={handleSaveNicheFont}
+            onSaveWholeNicheAsCollection={handleSaveWholeNicheAsCollection}
+            onActivateWholeNiche={handleActivateWholeNiche}
+            onInspectNicheFont={openInspectorFromNiche}
+          />
+        )}
+
+        {/* TAB 3: PERSONAL VAULT */}
         {activeTab === 'vault' && (
           <section>
             {!user ? (
@@ -1309,8 +1807,8 @@ export function GuardaFontesApp({
                 <Bookmark size={36} color="var(--accent)" />
                 <h2 className="gf-section-title">Seu acervo pessoal sincronizado</h2>
                 <p style={{ maxWidth: 460, margin: 0, color: 'var(--ink-secondary)', fontSize: 14.5 }}>
-                  Entre ou crie sua conta para guardar fontes do catálogo, registrar fundições
-                  externas, salvar anotações e acessar tudo de qualquer dispositivo.
+                  Entre ou crie sua conta para guardar fontes, ativá-las nos seus softwares de
+                  design, registrar fundições externas e acessar tudo de qualquer dispositivo.
                 </p>
                 <button
                   type="button"
@@ -1336,24 +1834,23 @@ export function GuardaFontesApp({
                 </h2>
                 <p style={{ maxWidth: 440, margin: 0, color: 'var(--ink-secondary)', fontSize: 14 }}>
                   {savedFonts.length === 0
-                    ? 'Explore o catálogo ao vivo para guardar suas tipografias favoritas ou cadastre uma fonte personalizada.'
-                    : 'Tente limpar a busca ou trocar a coleção selecionada.'}
+                    ? 'Explore o catálogo multi-fundições ou os kits por projeto para guardar e ativar suas primeiras fontes.'
+                    : 'Tente limpar a busca ou trocar os filtros selecionados.'}
                 </p>
-                <div style={{ display: 'flex', gap: 10 }}>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className="gf-btn gf-btn-primary"
-                    onClick={() => setActiveTab('catalog')}
+                    onClick={() => setActiveTab('niches')}
                   >
-                    Explorar catálogo
+                    Ver ideias por projeto
                   </button>
                   <button
                     type="button"
                     className="gf-btn"
-                    onClick={() => setCustomFontModalOpen(true)}
+                    onClick={() => setActiveTab('catalog')}
                   >
-                    <Plus size={14} />
-                    Cadastrar fonte customizada
+                    Explorar catálogo
                   </button>
                 </div>
               </div>
@@ -1365,6 +1862,7 @@ export function GuardaFontesApp({
                     font={{
                       family: saved.family,
                       source: saved.source,
+                      sourceId: saved.source_id,
                       category: saved.category,
                       designers: saved.designers,
                       weights: saved.weights,
@@ -1374,6 +1872,7 @@ export function GuardaFontesApp({
                       dateAdded: saved.catalog_date_added,
                       savedId: saved.id,
                       isFavorite: saved.is_favorite,
+                      isActive: saved.is_active,
                       hasUpdate: saved.has_update,
                       notes: saved.notes,
                       tags: saved.tags,
@@ -1386,6 +1885,7 @@ export function GuardaFontesApp({
                     saving={savingFamily === saved.family}
                     collectionsForFont={collectionsBySavedId.get(saved.id) ?? []}
                     onSaveToggle={() => handleRemoveSavedFont(saved)}
+                    onActivateToggle={() => handleToggleActivateSavedFont(saved)}
                     onInspect={() => openInspectorFromSaved(saved)}
                     onFavoriteToggle={() =>
                       handleUpdateSavedFont(saved.id, { is_favorite: !saved.is_favorite })
@@ -1400,7 +1900,7 @@ export function GuardaFontesApp({
           </section>
         )}
 
-        {/* TAB 3: COLLECTIONS & PAIRING */}
+        {/* TAB 4: COLLECTIONS & PAIRING */}
         {activeTab === 'collections' && (
           <CollectionsView
             isAuthenticated={Boolean(user)}
@@ -1428,7 +1928,7 @@ export function GuardaFontesApp({
           />
         )}
 
-        {/* TAB 4: LIVE UPDATES RADAR */}
+        {/* TAB 5: LIVE UPDATES RADAR */}
         {activeTab === 'updates' && (
           <UpdatesView
             stats={catalogStats}
@@ -1447,6 +1947,8 @@ export function GuardaFontesApp({
             onApplyUpdate={handleApplyUpdateToSavedFont}
             onApplyAllUpdates={handleApplyAllUpdates}
             onSaveCatalogFont={handleSaveCatalogFont}
+            onActivateCatalogFont={handleToggleActivateCatalogFont}
+            onActivateSavedFont={handleToggleActivateSavedFont}
             onInspectCatalogFont={openInspectorFromCatalog}
             onInspectSavedFont={openInspectorFromSaved}
           />
@@ -1462,6 +1964,7 @@ export function GuardaFontesApp({
         darkPreview={darkPreview}
         onClose={() => setInspectedFont(null)}
         onSaveToggle={handleInspectorSaveToggle}
+        onActivateToggle={handleInspectorActivateToggle}
         onUpdateSavedFont={handleUpdateSavedFont}
         onToggleCollectionMembership={handleToggleCollectionMembership}
         onUpdateCollectionRole={handleUpdateCollectionRole}
@@ -1469,7 +1972,24 @@ export function GuardaFontesApp({
           setEditingCollection(null);
           setCollectionModalOpen(true);
         }}
+        onOpenDesignSync={() => {
+          setInspectedFont(null);
+          setDesignSyncModalOpen(true);
+        }}
         onApplyUpdate={handleApplyUpdateToSavedFont}
+      />
+
+      {/* Slide-Over Design Software Sync & Active Fonts Drawer */}
+      <DesignSyncModal
+        open={designSyncModalOpen}
+        isAuthenticated={Boolean(user)}
+        activeFonts={activeFonts}
+        bridgeDevices={bridgeDevices}
+        onClose={() => setDesignSyncModalOpen(false)}
+        onRequireAuth={requireAuth}
+        onDeactivateFont={handleToggleActivateSavedFont}
+        onDeactivateAll={handleDeactivateAllFonts}
+        onInspectSavedFont={openInspectorFromSaved}
       />
 
       {/* Modals */}

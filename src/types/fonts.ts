@@ -1,3 +1,5 @@
+export type FontSource = 'google' | 'fontshare' | 'fontsource' | 'custom';
+
 export interface FontAxis {
   tag: string;
   min: number;
@@ -7,6 +9,8 @@ export interface FontAxis {
 
 export interface CatalogFont {
   family: string;
+  source: Exclude<FontSource, 'custom'>;
+  sourceId: string;
   category: string;
   designers: string[];
   weights: string[];
@@ -14,6 +18,9 @@ export interface CatalogFont {
   subsets: string[];
   isVariable: boolean;
   axes: FontAxis[];
+  stylesheetUrl: string;
+  foundryUrl: string;
+  license: string;
   lastModified: string;
   dateAdded: string;
   popularity: number;
@@ -28,6 +35,11 @@ export interface CatalogStats {
   newestFamily: string;
   fetchedAt: string;
   source: 'live' | 'cache';
+  sourceCounts: {
+    google: number;
+    fontshare: number;
+    fontsource: number;
+  };
 }
 
 export interface CatalogResponse {
@@ -49,7 +61,8 @@ export interface SavedFont {
   id: number;
   user_id: string;
   family: string;
-  source: 'google' | 'custom';
+  source: FontSource;
+  source_id: string;
   category: string;
   designers: string[];
   weights: string[];
@@ -62,6 +75,9 @@ export interface SavedFont {
   notes: string;
   tags: string[];
   is_favorite: boolean;
+  is_active: boolean;
+  activated_at: string | null;
+  active_apps: string[];
   catalog_date_added: string | null;
   saved_catalog_modified: string | null;
   latest_catalog_modified: string | null;
@@ -103,4 +119,15 @@ export interface FontSyncLog {
   latest_catalog_date: string | null;
 }
 
-export type ActiveTab = 'catalog' | 'vault' | 'collections' | 'updates';
+export interface BridgeDevice {
+  id: number;
+  user_id: string;
+  device_key: string;
+  device_name: string;
+  platform: string;
+  synced_count: number;
+  last_seen_at: string;
+  created_at: string;
+}
+
+export type ActiveTab = 'catalog' | 'niches' | 'vault' | 'collections' | 'updates';
